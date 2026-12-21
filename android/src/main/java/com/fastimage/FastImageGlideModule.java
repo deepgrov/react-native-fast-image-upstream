@@ -17,6 +17,7 @@ public final class FastImageGlideModule extends AppGlideModule {
     @Override
     public void applyOptions(@NonNull Context context, @NonNull GlideBuilder builder) {
         FastImageGlide.appModuleStarted();
+        FastImageGlideExperiments.applyOptions(builder);
         long maxDiskSize = FastImageCacheLimits.maxDiskSize(context);
         builder.setDiskCache(new InternalCacheDiskCacheFactory(context, maxDiskSize == 0 ? Long.MAX_VALUE : maxDiskSize));
         FastImageCacheLimits.startedMaxDiskSize = maxDiskSize;

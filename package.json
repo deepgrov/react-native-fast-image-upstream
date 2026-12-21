@@ -1,6 +1,6 @@
 {
     "name": "@frontia/react-native-fast-image",
-    "version": "10.11.0-frontia.1",
+    "version": "10.11.0-frontia.2",
     "frontiaCapabilities": {
         "androidMaxPixelDensity": true
     },
@@ -30,6 +30,7 @@
     "files": [
         "android/build.gradle",
         "android/consumer-rules.pro",
+        "android/src/glide",
         "android/src/main",
         "common/cpp",
         "ios/FastImage",

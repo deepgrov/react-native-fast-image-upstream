@@ -26,12 +26,30 @@ def excludeAppGlideModule = safeExtGet('excludeAppGlideModule', appHasExpoImage(
 // FastImageAnimated builds on. A version that isn't numbered (e.g. "4.+") is
 // taken to be recent.
 def glideVersion = safeExtGet('glideVersion', '5.0.7')
-def glideVersionParts = glideVersion.toString() =~ /^(\d+)\.(\d+)/
-if (glideVersionParts.find() &&
-        (glideVersionParts.group(1).toInteger() < 4 ||
-                (glideVersionParts.group(1).toInteger() == 4 && glideVersionParts.group(2).toInteger() < 15))) {
+def glideVersionParts = glideVersion.toString() =~ /^(\d+)\.(\d+)(?:\.(\d+))?/
+// [major, minor, patch] (a version without a patch number, e.g. "5.0.+", is
+// its latest), or null for a version that isn't numbered.
+def glideVersionNumbers = glideVersionParts.find()
+        ? [glideVersionParts.group(1).toInteger(), glideVersionParts.group(2).toInteger(),
+           glideVersionParts.group(3) == null ? Integer.MAX_VALUE : glideVersionParts.group(3).toInteger()]
+        : null
+def glideIsAtLeast = { int major, int minor, int patch ->
+    if (glideVersionNumbers == null) return true
+    def wanted = [major, minor, patch]
+    for (int i = 0; i < 3; i++) {
+        if (glideVersionNumbers[i] != wanted[i]) return glideVersionNumbers[i] > wanted[i]
+    }
+    return true
+}
+if (!glideIsAtLeast(4, 15, 0)) {
     throw new GradleException("react-native-fast-image needs Glide 4.15 or later, but glideVersion is ${glideVersion}.")
 }
+// Glide 5.0.10 added a setting (off by default) that fixes a race in its
+// engine which crashes the app ("Cannot recycle a resource while it is still
+// acquired", bumptech/glide#5782). FastImageGlideExperiments turns it on, and
+// there's one of it for the Glide versions with the setting and one for those
+// without.
+def glideHasReleaseRaceFix = glideIsAtLeast(5, 0, 10)
 
 android {
     namespace = "com.fastimage"
@@ -49,6 +67,8 @@ android {
                 if (excludeAppGlideModule) {
                     exclude "**/FastImageGlideModule.java"
                 }
+                // FastImageGlideExperiments, for the Glide in use.
+                srcDir glideHasReleaseRaceFix ? 'src/glide/releaseRaceFix/java' : 'src/glide/base/java'
             }
         }
     }
