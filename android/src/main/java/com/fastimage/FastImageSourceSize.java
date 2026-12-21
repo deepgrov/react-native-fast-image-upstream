@@ -175,6 +175,8 @@ final class FastImageSourceSize {
         // A GIF's frames are cropped as Glide crops them, to the box: an
         // animation's size doesn't change with COVER (see forAnimation).
         BitmapTransformation gifTransformation = null;
+        // The still image's blur.
+        FastImageBlur coverBlur = blur;
         if (scaleType != null && downsample) {
             switch (scaleType) {
                 case CENTER_CROP:
@@ -189,10 +191,12 @@ final class FastImageSourceSize {
                         break;
                     }
                     // At the center, no larger than the image's own size
-                    // (see COVER).
+                    // (see COVER), blurred for that (afterCoverCrop). A
+                    // GIF's frames are cropped to cover the box, as before.
                     transformation = new FastImageCoverCrop();
                     gifTransformation = new CenterCrop();
                     options = options.optionalTransform(transformation);
+                    coverBlur = blur != null ? blur.afterCoverCrop() : null;
                     break;
                 case CENTER_INSIDE:
                 case FIT_XY:
@@ -212,7 +216,7 @@ final class FastImageSourceSize {
         if (blur != null) {
             options = transformation == null
                     ? options.optionalTransform(blur)
-                    : options.optionalTransform(new MultiTransformation<>(transformation, blur));
+                    : options.optionalTransform(new MultiTransformation<>(transformation, coverBlur));
         }
         if (gifTransformation != null) {
             options = options.optionalTransform(GifDrawable.class, new GifDrawableTransformation(blur == null

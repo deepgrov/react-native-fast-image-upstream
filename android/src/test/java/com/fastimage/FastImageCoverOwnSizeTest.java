@@ -218,6 +218,43 @@ public class FastImageCoverOwnSizeTest {
         assertArrayEquals(new int[]{231, 500}, size(large));
     }
 
+    // A cover image that isn't cropped (downsample false, pixelated) is
+    // blurred as before, at its own size: only FastImageCoverCrop's bitmap is
+    // blurred larger than that (afterCoverCrop). A 400x500 thumbnail behind a
+    // full-screen view isn't blurred at 1872x2340 (17.5 MB), and a small
+    // radius rounds to no blur there, as before.
+    @Test
+    public void aCoverImageThatIsntCroppedIsBlurredAtItsOwnSize() throws Exception {
+        for (float radius : new float[]{4, 8, 12, 24}) {
+            RequestOptions full = FastImageSourceSize.scaleTypeOptions(CENTER_CROP,
+                    FastImageSourceSize.capture(CENTER_CROP, MODEL, false, false), null,
+                    new FastImageBlur(radius, CENTER_CROP, 1), false, false).set(FastImageGlide.REQUEST, true);
+            assertArrayEquals("downsample false, radius " + radius, new int[]{400, 500},
+                    size(load(full, 400, 500, 1080, 2340)));
+
+            // The view's own request (renderingOptions), which doesn't go
+            // through scaleTypeOptions.
+            FastImageViewWithUrl view = new FastImageViewWithUrl(context, null);
+            view.setObjectFit(CENTER_CROP);
+            view.setImageRendering("pixelated");
+            view.setBlurRadius(radius);
+            view.layout(0, 0, 1080, 2340);
+            RequestOptions pixelated = ReflectionHelpers.<RequestOptions>callInstanceMethod(
+                    FastImageViewWithUrl.class, view, "renderingOptions",
+                    ReflectionHelpers.ClassParameter.from(Object.class, MODEL)).set(FastImageGlide.REQUEST, true);
+            assertArrayEquals("pixelated, radius " + radius, new int[]{400, 500},
+                    size(load(pixelated, 400, 500, 1080, 2340)));
+        }
+
+        // The cropped bitmap's blur is a blur of its own, in Glide's memory
+        // and disk caches too.
+        FastImageBlur blur = new FastImageBlur(24, CENTER_CROP, 1);
+        assertNotEquals(blur, blur.afterCoverCrop());
+        assertNotEquals(blur.hashCode(), blur.afterCoverCrop().hashCode());
+        assertNotEquals(digest(blur), digest(blur.afterCoverCrop()));
+        assertEquals(blur.afterCoverCrop(), blur.afterCoverCrop().afterCoverCrop());
+    }
+
     // At an objectPosition (FastImageCrop), decoded and cropped as before:
     // to cover the box.
     @Test
