@@ -4,14 +4,14 @@
 
 ## 기준
 
-| 항목          | 값                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------- |
-| 기준 릴리스   | `v10.11.0` (`b90ee41`)                                                                            |
-| 포함한 원본   | 원본 `main`의 `d86d925`까지(릴리스 뒤 테스트 커밋 하나)                                           |
-| 리모트        | `upstream` = `https://github.com/DylanVann/react-native-fast-image.git`, `origin` = 이 포크       |
-| 패키지        | `@frontia/react-native-fast-image`                                                                |
-| 버전          | `<원본 버전>-frontia.<n>`. 원본 버전이 같으면 `n`을 올리고, 원본을 새로 받으면 `n`은 1부터예요    |
-| 원본과의 차이 | `git diff --stat v10.11.0 HEAD -- android/src/main ios common src ':!src/**/*.test.*'`로 확인해요 |
+| 항목          | 값                                                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 기준 릴리스   | `v10.11.0` (`b90ee41`)                                                                                                                   |
+| 포함한 원본   | 원본 `main`의 `d86d925`까지(릴리스 뒤 테스트 커밋 하나)                                                                                  |
+| 리모트        | `upstream` = `https://github.com/DylanVann/react-native-fast-image.git`, `origin` = 이 포크                                              |
+| 패키지        | `@frontia/react-native-fast-image`                                                                                                       |
+| 버전          | `<원본 버전>-frontia.<n>`. 원본 버전이 같으면 `n`을 올리고, 원본을 새로 받으면 `n`은 1부터예요                                           |
+| 원본과의 차이 | `git diff --stat v10.11.0 HEAD -- android/build.gradle android/src/main android/src/glide ios common src ':!src/**/*.test.*'`로 확인해요 |
 
 ## 우리 변경
 
@@ -26,8 +26,9 @@
 | 위 변경의 단위 테스트                                       | `android/src/test/java/com/fastimage/FastImageHardwareTest.java`, `FastImageHardwareAnimatedTest.java`, `FastImageHardwarePositionTest.java`, `FastImageDecodeDensityTest.java`, `FastImageCoverOwnSizeTest.java`, `FastImageScreenLimitTest.java`, `FastImageScaleResizeTest.java`, `android/src/test/java/com/bumptech/glide/load/engine/GlideLoadPaths.java`, `src/index.test.tsx` | 원본을 받을 때 두 변경이 그대로인지 확인해요.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Android 회귀 기준                                           | `screenshots/main-android/work.json`, `screenshots/minimum-android/work.json`, `screenshots/expo-android/work.json`                                                                                                                                                                                                                                                                   | 작업량(디코드 크기) 기준이 원본과 달라요: 하드웨어 cover는 자르지 않은 디코드를 8MP에서 멈추고(`large-view`), 가운데 cover의 정지 이미지는 원본보다 크게 디코드하지 않고, 작은 cover 이미지의 blur는 상자가 11 이상인 크기에서 흐리고, 화면보다 긴 뷰는 화면 긴 변까지의 박스로 디코드해요. 기준 화면(PNG)은 전부 원본 그대로예요.                                                                                                                                                                                                                                                                                                                                                                                               |
 | 패키지 이름과 배포 정보                                     | `package.json`(`name`, `version`, 주소, `frontiaCapabilities`), `RNFastImage.podspec`, `README.md` 첫 문단, 예제 `metro.config.js`·`app.config.js`, `scripts/verify.mts`                                                                                                                                                                                                              | npm의 `@frontia` 범위로 발행해요. 예제 화면은 원본의 `react-native-fast-image` import를 그대로 두고 metro가 패키지 이름으로 풀어요. `frontiaCapabilities.androidMaxPixelDensity`는 앱이 `maxPixelDensity` 지원 여부를 확인하는 표시예요.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Glide의 해제 경합 수정 켜기                                 | `android/build.gradle`(`glideHasReleaseRaceFix`), `FastImageGlideModule.java`, `android/src/glide/releaseRaceFix`·`android/src/glide/base`의 `FastImageGlideExperiments.java`, `package.json`(`files`), `docs/android-build-settings.md`                                                                                                                                              | Glide 엔진의 경합([bumptech/glide#5782](https://github.com/bumptech/glide/issues/5782))으로 앱이 `Cannot recycle a resource while it is still acquired`로 종료돼요. 수정은 Glide 5.0.10에 꺼진 채로 들어 있어서 FastImage의 `AppGlideModule`이 켜요(`GlideBuilder.experimentalSetEnableActiveResourceReleaseRaceFix`). 기본 Glide(5.0.7)에는 이 설정이 없어요. 앱이 `glideVersion`을 5.0.10 이상으로 두면 `releaseRaceFix`가, 그보다 낮으면 빈 구현인 `base`가 빌드돼요. expo-image가 있는 앱은 그 앱의 `AppGlideModule`이 Glide를 설정하니 거기서 켜요.                                                                                                                                                                         |
 
-위 변경이 원본에 반영되면 해당 줄을 지우고 원본 구현을 써요.
+위 변경이 원본에 반영되면 해당 줄을 지우고 원본 구현을 써요. Glide가 해제 경합 수정을 기본으로 켜면 `FastImageGlideExperiments`와 그 줄을 지워요.
 
 ## 지원 범위
 

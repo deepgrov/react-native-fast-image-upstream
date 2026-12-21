@@ -30,6 +30,7 @@
     "files": [
         "android/build.gradle",
         "android/consumer-rules.pro",
+        "android/src/glide",
         "android/src/main",
         "common/cpp",
         "ios/FastImage",
