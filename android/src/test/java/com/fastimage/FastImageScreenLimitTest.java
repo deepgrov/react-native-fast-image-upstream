@@ -10,6 +10,8 @@ import android.content.res.Resources;
 import android.net.Uri;
 import android.util.DisplayMetrics;
 
+import com.facebook.react.bridge.JavaOnlyMap;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -122,11 +124,35 @@ public class FastImageScreenLimitTest {
         assertArrayEquals(limited(1080, 8640), view.decodeBox(1080, 8640));
     }
 
-    // A bundled image (a resource) keeps its box.
+    // A view whose source is the one given (as setSource sets it).
+    private static FastImageViewWithUrl view(Object model, FastImageSourceProps source, int width, int height) {
+        FastImageViewWithUrl view = view(model, width, height);
+        ReflectionHelpers.setField(view, "mSource", source);
+        return view;
+    }
+
+    private static FastImageSourceProps source(String uri, boolean packagerAsset) {
+        JavaOnlyMap map = JavaOnlyMap.of("uri", uri);
+        if (packagerAsset) map.putBoolean("__packager_asset", true);
+        return FastImageSourceProps.parse(map);
+    }
+
+    // A bundled image (require(), its source's __packager_asset) keeps its
+    // box, wherever it's loaded from: a resource in a release build, a file
+    // after an over-the-air update, Metro in a debug build.
     @Test
     public void aBundledImageIsntLimited() {
-        Uri resource = Uri.parse("android.resource://com.example/drawable/long");
-        assertArrayEquals(new int[]{1080, 8640}, view(resource, 1080, 8640).decodeBox(1080, 8640));
+        for (String uri : new String[]{"android.resource://com.example/drawable/long",
+                "file:///data/user/0/com.example/files/bundle/drawable-xxhdpi/long.png",
+                "http://localhost:8081/assets/long.png?platform=android&hash=0"}) {
+            FastImageViewWithUrl view = view(Uri.parse(uri), source(uri, true), 1080, 8640);
+            assertArrayEquals(uri, new int[]{1080, 8640}, view.decodeBox(1080, 8640));
+        }
+        // An image that isn't bundled is limited, also a file's.
+        for (String uri : new String[]{URL, "file:///data/user/0/com.example/cache/long.png"}) {
+            FastImageViewWithUrl view = view(Uri.parse(uri), source(uri, false), 1080, 8640);
+            assertArrayEquals(uri, limited(1080, 8640), view.decodeBox(1080, 8640));
+        }
     }
 
     // Nor do images that aren't fitted to the view (downsample false,

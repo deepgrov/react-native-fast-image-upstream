@@ -1813,8 +1813,10 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
     // image shown at the screen's width, many screens tall, gets a bitmap a
     // screen long, which the view scales up as it draws it). 1 for images that
     // aren't fitted to the view (downsample false, pixelated, objectFit none).
-    // The screen's limit isn't for a bundled image (a resource), nor for a
-    // view whose style leaves a side open (autoSize): that side follows the
+    // The screen's limit isn't for a bundled image (require(): its source's
+    // __packager_asset, wherever it's loaded from, a resource, a file after
+    // an over-the-air update or Metro in a debug build), nor for a view whose
+    // style leaves a side open (autoSize): that side follows the
     // image, so the box Glide gets before it's laid out isn't the view's
     // shape, and limiting it once it is would decode the image again. It
     // depends on the view's size, so a resize that keeps the box can still
@@ -1826,7 +1828,7 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
         if (!mLimitToScreen) return scale;
         int width = contentWidth();
         int height = contentHeight();
-        if (mModel == null || (mModel instanceof Uri && FastImageSource.isResourceUri((Uri) mModel))
+        if (mModel == null || (mSource != null && mSource.packagerAsset)
                 || width <= 0 || height <= 0 || mAutoSize != 0) {
             return scale;
         }
