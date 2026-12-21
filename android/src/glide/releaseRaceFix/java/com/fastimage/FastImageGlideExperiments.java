@@ -13,8 +13,8 @@ final class FastImageGlideExperiments {
     // Frontia patch: turns on Glide's fix for a race in its engine that crashes the app.
     // Crash: IllegalStateException "Cannot recycle a resource while it is still acquired" or
     // "Cannot recycle a resource that has already been recycled", from EngineResource.recycle
-    // in ResourceRecycler's message on the main thread (Android, Frontia 1.9.0, Crashlytics
-    // issue 55ee2dff86b8373610db6fe25aaa96f0).
+    // in ResourceRecycler's message on the main thread (Android, first seen in Frontia 1.7.2
+    // and frequent from 1.9.0, Crashlytics issue 55ee2dff86b8373610db6fe25aaa96f0).
     // Cause: when a Glide decode thread does a resource's last release (EngineJob's own hold,
     // after the main thread has already cleared the request), EngineResource.release takes the
     // count to 0 before Engine.onResourceReleased takes the resource out of the active
