@@ -27,6 +27,8 @@ const IMAGE_KEYS: Record<ImageKey, true> = {
     paused: true,
     transition: true,
     downsample: true,
+    maxPixelDensity: true,
+    limitToScreen: true,
     dynamicRangeLimit: true,
     blurRadius: true,
     tintColor: true,

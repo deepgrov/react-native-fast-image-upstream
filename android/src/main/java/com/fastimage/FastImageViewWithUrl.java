@@ -7,6 +7,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
@@ -20,6 +21,7 @@ import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.View;
@@ -1144,7 +1146,7 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
                 if (!byWidth) width = byHeight ? (int) (FastImageSourceSize.MAX_PIXELS / height) : screen;
                 if (!byHeight) height = byWidth ? (int) (FastImageSourceSize.MAX_PIXELS / width) : screen;
             }
-            int[] box = FastImageSourceSize.box(width, height);
+            int[] box = decodeBox(width, height);
             cb.onSizeReady(box[0], box[1]);
         }
 
@@ -1390,9 +1392,9 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
     // Where Glide crops a cover image: CenterCrop at the center (as without
     // objectPosition), FastImageCrop elsewhere.
     @Nullable
-    private FastImageCrop positionedCrop() {
+    private FastImageCrop positionedCrop(float pixelScale) {
         return mFitScaleType == ScaleType.CENTER_CROP && !isCentered() && !mPixelated && mDownsample
-                ? new FastImageCrop(mPositionX, mPositionXOffset, mPositionY, mPositionYOffset)
+                ? new FastImageCrop(mPositionX, mPositionXOffset * pixelScale, mPositionY, mPositionYOffset * pixelScale)
                 : null;
     }
 
@@ -1408,16 +1410,32 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
                 && (drawable instanceof BitmapDrawable || drawable instanceof GifDrawable);
     }
 
+    // Whether the image on screen is a hardware cover request's bitmap
+    // (FastImageHardware): the whole image, which Glide's CenterCrop would
+    // have cropped to what the view shows, so the view crops it as it draws
+    // it (see updateImageMatrix). Not that request's GIF, which is cropped
+    // (FastImageGif.CoverDecoder), nor an animated WebP, AVIF or APNG, which
+    // Glide doesn't crop for any request.
+    private boolean shownWholeForCover(@Nullable Drawable drawable) {
+        return drawable instanceof BitmapDrawable && isCentered() && shownCropped(drawable)
+                && mShownRequest != null && FastImageHardware.requested(mShownRequest.getOptions());
+    }
+
     // ImageView's own scale type for the layout, or MATRIX where the view lays
     // the image out itself (updateImageMatrix): scale-down and none at their
-    // size in dp, and contain and cover at a position other than the center.
-    private void updateScaleType() {
+    // size in dp, contain and cover at a position other than the center, and
+    // a hardware cover request's bitmap.
+    private ScaleType scaleTypeFor(@Nullable Drawable drawable) {
         ScaleType type = mLayoutScaleType;
         boolean ownSize = type == ScaleType.CENTER_INSIDE || type == ScaleType.CENTER;
         boolean positioned = !isCentered()
                 && (ownSize || type == ScaleType.FIT_CENTER || type == ScaleType.CENTER_CROP);
-        boolean laidOut = ownSize || positioned;
-        setScaleType(laidOut ? ScaleType.MATRIX : type);
+        boolean laidOut = ownSize || positioned || shownWholeForCover(drawable);
+        return laidOut ? ScaleType.MATRIX : type;
+    }
+
+    private void updateScaleType() {
+        setScaleType(scaleTypeFor(getDrawable()));
         updateImageMatrix();
     }
 
@@ -1434,6 +1452,9 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
                 && ((BitmapDrawable) drawable).getBitmap().getConfig() == Bitmap.Config.HARDWARE) {
             drawable = new FastImageHardwareDrawable(getResources(), (BitmapDrawable) drawable);
         }
+        // The scale type for this drawable (a hardware cover request's bitmap
+        // is laid out by the view), before ImageView lays it out.
+        setScaleType(scaleTypeFor(drawable));
         super.setImageDrawable(drawable);
         updateImageMatrix();
     }
@@ -1670,6 +1691,29 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
         }
         float width;
         float height;
+        if (shownWholeForCover(drawable)) {
+            // The whole image, where Glide's CenterCrop would have cropped
+            // it: scaled to cover the view and placed as that crop is
+            // (TransformationUtils.centerCrop), so the view shows the pixels
+            // it would have got. Glide rounds the offset with
+            // (int) (offset + 0.5f), which for a crop's negative offsets
+            // isn't Math.round (ImageView's CENTER_CROP): -149 is -148 there,
+            // so ImageView would show the image a pixel off.
+            float scale;
+            float dx = 0;
+            float dy = 0;
+            if ((long) drawableWidth * (int) viewHeight > (long) (int) viewWidth * drawableHeight) {
+                scale = viewHeight / (float) drawableHeight;
+                dx = (viewWidth - drawableWidth * scale) * 0.5f;
+            } else {
+                scale = viewWidth / (float) drawableWidth;
+                dy = (viewHeight - drawableHeight * scale) * 0.5f;
+            }
+            matrix.setScale(scale, scale);
+            matrix.postTranslate((int) (dx + 0.5f), (int) (dy + 0.5f));
+            setImageMatrix(matrix);
+            return;
+        }
         if (shownCropped(drawable)) {
             // Glide cropped it to what the view shows (FastImageCrop), or for
             // the previous position or size until the image has loaded again
@@ -1740,6 +1784,75 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
     // Part of the request, so a change reloads.
     private boolean mDownsample = true;
 
+    // maxPixelDensity: the most pixels per dp an image is decoded at (0, the
+    // default, is the screen's: nothing changes). Part of the request, so a
+    // change reloads.
+    private float mMaxPixelDensity;
+
+    public void setMaxPixelDensity(float value) {
+        float next = Float.isFinite(value) && value > 0 ? value : 0;
+        if (next == mMaxPixelDensity) return;
+        mMaxPixelDensity = next;
+        mNeedsReload = true;
+    }
+
+    // limitToScreen: an image whose view is longer than the screen is
+    // decoded at most the screen's length (see decodePixelScale). On by
+    // default. Part of the request, so a change reloads.
+    private boolean mLimitToScreen = true;
+
+    public void setLimitToScreen(boolean value) {
+        if (value == mLimitToScreen) return;
+        mLimitToScreen = value;
+        mNeedsReload = true;
+    }
+
+    // How much smaller than the view's pixels its image is decoded: for
+    // maxPixelDensity (on a screen denser than it), and for limitToScreen, so
+    // that the box's longer side is at most the screen's longer side (a long
+    // image shown at the screen's width, many screens tall, gets a bitmap a
+    // screen long, which the view scales up as it draws it). 1 for images that
+    // aren't fitted to the view (downsample false, pixelated, objectFit none).
+    // The screen's limit isn't for a bundled image (require(): its source's
+    // __packager_asset, wherever it's loaded from, a resource, a file after
+    // an over-the-air update or Metro in a debug build), nor for a view whose
+    // style leaves a side open (autoSize): that side follows the
+    // image, so the box Glide gets before it's laid out isn't the view's
+    // shape, and limiting it once it is would decode the image again. It
+    // depends on the view's size, so a resize that keeps the box can still
+    // change it (see shownTransformScaleChanged).
+    private float decodePixelScale() {
+        if (!mDownsample || mPixelated || mFitScaleType == ScaleType.CENTER) return 1;
+        float density = getResources().getDisplayMetrics().density;
+        float scale = mMaxPixelDensity > 0 && density > mMaxPixelDensity ? mMaxPixelDensity / density : 1;
+        if (!mLimitToScreen) return scale;
+        int width = contentWidth();
+        int height = contentHeight();
+        if (mModel == null || (mSource != null && mSource.packagerAsset)
+                || width <= 0 || height <= 0 || mAutoSize != 0) {
+            return scale;
+        }
+        // The whole display's, as the device reports it to every app (not
+        // this window's).
+        DisplayMetrics display = Resources.getSystem().getDisplayMetrics();
+        int screen = Math.max(display.widthPixels, display.heightPixels);
+        return screen > 0 ? Math.min(scale, (float) screen / Math.max(width, height)) : scale;
+    }
+
+    // The box an image is requested for: the view's pixels (or the sides
+    // CappedSize gives an open one) scaled by decodePixelScale, then capped
+    // (FastImageSourceSize.box). The target (so the memory cache's key) and
+    // the resize check (isResized) both use it. The view's layout, the
+    // image's own size and onLoad's stay in the view's pixels.
+    int[] decodeBox(int width, int height) {
+        float scale = decodePixelScale();
+        if (scale < 1 && width > 0 && height > 0) {
+            width = Math.max(1, Math.round(width * scale));
+            height = Math.max(1, Math.round(height * scale));
+        }
+        return FastImageSourceSize.box(width, height);
+    }
+
     public void setDownsample(boolean downsample) {
         if (downsample == mDownsample) return;
         mDownsample = downsample;
@@ -1768,8 +1881,15 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
     // pixelated, and the blur. A blurred animated image shows its first frame,
     // as on iOS.
     private RequestOptions renderingOptions(Object model) {
+        // With maxPixelDensity or limitToScreen the box can be smaller than
+        // the view, so what's in pixels on screen (the blur's radius, a crop's
+        // offsets, an SVG's density) is scaled to the box's pixels.
+        float pixelScale = decodePixelScale();
+        mLoadingPixelScale = pixelScale;
+        float decodeDensity = loadingDensity() * pixelScale;
+        float blurRadius = mBlurRadius * pixelScale;
         FastImageBlur blur = mBlurRadius > 0
-                ? new FastImageBlur(mBlurRadius, mFitScaleType, loadingDensity())
+                ? new FastImageBlur(blurRadius, mFitScaleType, decodeDensity)
                 : null;
         RequestOptions options;
         if (mPixelated) {
@@ -1805,18 +1925,18 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
             ScaleType fit = unsized ? ScaleType.CENTER_INSIDE : uncropped ? ScaleType.FIT_CENTER : mFitScaleType;
             mLoadingUncropped = uncropped;
             mLoadingUnsized = unsized;
-            if ((uncropped || unsized) && blur != null) blur = new FastImageBlur(mBlurRadius, fit, loadingDensity());
-            FastImageCrop crop = uncropped || unsized ? null : positionedCrop();
+            if ((uncropped || unsized) && blur != null) blur = new FastImageBlur(blurRadius, fit, decodeDensity);
+            FastImageCrop crop = uncropped || unsized ? null : positionedCrop(pixelScale);
             boolean hardwareCover = FastImageHardware.allowed(this, fit, crop, blur, mDownsample);
             options = FastImageSourceSize.scaleTypeOptions(fit,
-                    FastImageSourceSize.capture(fit, model, mDownsample, hardwareCover),
+                    FastImageSourceSize.capture(fit, model, mDownsample, hardwareCover, crop != null),
                     crop, blur, mDownsample, hardwareCover);
             boolean ownSize = fit == ScaleType.CENTER_INSIDE || fit == ScaleType.CENTER;
             // scale-down and none show it at its own size in dp: an SVG is
             // drawn at that size, so it's sharp (not with a blur, which hides
             // the difference).
             if (ownSize && blur == null) {
-                options = options.set(FastImageSvg.DENSITY, loadingDensity())
+                options = options.set(FastImageSvg.DENSITY, decodeDensity)
                         .set(FastImageSvg.FITS, fit == ScaleType.CENTER_INSIDE);
             }
         }
@@ -1858,6 +1978,9 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
     private int mShownHeight = 0;
     private int mLoadingWidth = 0;
     private int mLoadingHeight = 0;
+    // The decodePixelScale the shown and the loading image's request has.
+    private float mLoadingPixelScale = 1;
+    private float mShownPixelScale = 1;
     // Whether the shown and the loading image are cover ones fitted instead
     // of cropped (see renderingOptions).
     private boolean mShownUncropped = false;
@@ -1915,6 +2038,7 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
         mShownRequest = mLoadingRequest;
         mShownWidth = mLoadingWidth;
         mShownHeight = mLoadingHeight;
+        mShownPixelScale = mLoadingPixelScale;
         mShownUncropped = mLoadingUncropped;
         mShownUnsized = mLoadingUnsized;
         mShownVector = FastImageSourceSize.isVector(mModel);
@@ -1970,7 +2094,7 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
     // Whether the image loaded, at a size the view doesn't have now: loading
     // it for the view's box would give another bitmap.
     private boolean isResized() {
-        int[] box = FastImageSourceSize.box(contentWidth(), contentHeight());
+        int[] box = decodeBox(contentWidth(), contentHeight());
         int width = box[0];
         int height = box[1];
         return requestManager != null && !mDropped && !mNeedsReload
@@ -1984,9 +2108,22 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
                 && !givesShownBitmap(width, height);
     }
 
+    // Whether the shown image's request has what's in pixels on screen (a
+    // blur's radius, a crop's offsets, an SVG's density at its own size)
+    // scaled by another decodePixelScale than the view's now: limitToScreen's
+    // depends on the view's size, and a box capped by the screen can stay the
+    // same when the view grows.
+    private boolean shownTransformScaleChanged() {
+        boolean offsetCrop = mFitScaleType == ScaleType.CENTER_CROP && !mShownUncropped && !mShownUnsized
+                && (mPositionXOffset != 0 || mPositionYOffset != 0);
+        boolean ownSizeSvg = mShownVector && (mFitScaleType == ScaleType.CENTER_INSIDE || mShownUnsized);
+        return (mBlurRadius > 0 || offsetCrop || ownSizeSvg) && mShownPixelScale != decodePixelScale();
+    }
+
     // Whether loading the shown image for a box (in pixels) would give the
     // bitmap the view shows, so there's nothing to load again.
     private boolean givesShownBitmap(int width, int height) {
+        if (shownTransformScaleChanged()) return false;
         boolean sameBox = width == mShownWidth && height == mShownHeight;
         // A cover image fitted while the view had the previous image's shape
         // or no size (see renderingOptions), in a view that didn't take its
@@ -2106,11 +2243,12 @@ class FastImageViewWithUrl extends AppCompatImageView implements ReactPointerEve
         // A cover image fitted before the view had its size is cropped now,
         // and one loaded before it had any size is loaded for it.
         RequestBuilder<Drawable> request = shown;
-        if ((mShownUncropped || mShownUnsized) && mBaseRequest != null) {
+        if (mBaseRequest != null && (mShownUncropped || mShownUnsized || shownTransformScaleChanged())) {
             request = mBaseRequest.clone().apply(renderingOptions(mModel));
         } else {
             mLoadingUncropped = mShownUncropped;
             mLoadingUnsized = mShownUnsized;
+            mLoadingPixelScale = mShownPixelScale;
         }
         RequestBuilder<Drawable> builder = request.clone()
                 .error(current.clone())

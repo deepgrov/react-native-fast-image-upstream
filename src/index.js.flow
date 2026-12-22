@@ -171,6 +171,8 @@ export type FastImageProps = $ReadOnly<{|
     paused?: ?boolean,
     transition?: ?(boolean | number | Transition),
     downsample?: ?boolean,
+    maxPixelDensity?: ?number,
+    limitToScreen?: ?boolean,
     blurRadius?: ?number,
     alt?: ?string,
     testID?: ?string,
